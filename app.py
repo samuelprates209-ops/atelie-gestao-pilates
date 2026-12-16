@@ -23,9 +23,11 @@ WEB_PATH = ROOT / "web"
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 APP_USERNAME = os.getenv("APP_USERNAME", "admin")
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+APP_ADMIN_NAME = os.getenv("APP_ADMIN_NAME", "Dayane Bettinelli").strip() or "Dayane Bettinelli"
 SECOND_ADMIN_USERNAME = os.getenv("SECOND_ADMIN_USERNAME", "").strip()
 SECOND_ADMIN_PASSWORD = os.getenv("SECOND_ADMIN_PASSWORD", "")
 SECOND_ADMIN_NAME = os.getenv("SECOND_ADMIN_NAME", "Cliente").strip() or "Cliente"
+ARREARS_START_MONTH = os.getenv("ARREARS_START_MONTH", "2026-11")
 APP_SESSION_SECRET = os.getenv("APP_SESSION_SECRET", APP_PASSWORD).encode("utf-8")
 SESSION_COOKIE = "atelie_session"
 SESSION_TTL = 12 * 60 * 60
@@ -89,6 +91,20 @@ def connect():
     return conn
 
 
+def sync_pending_fees_for_november(db):
+    migration_key = "sync_pending_fees_2026_11_v1"
+    if db.execute("SELECT value FROM app_meta WHERE key=?", (migration_key,)).fetchone():
+        return
+    db.execute("""UPDATE payments
+        SET amount=(SELECT s.monthly_fee FROM students s WHERE s.id=payments.student_id)
+        WHERE month='2026-11' AND status='pendente'
+          AND EXISTS (SELECT 1 FROM students s
+              WHERE s.id=payments.student_id AND s.monthly_fee IS NOT NULL
+                AND (payments.amount IS NULL OR payments.amount<>s.monthly_fee))""")
+    db.execute("INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING",
+        (migration_key, "done"))
+
+
 def initialize():
     if DATABASE_URL:
         with connect() as db:
@@ -123,7 +139,12 @@ def initialize():
                     note TEXT DEFAULT '',
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS app_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
             """)
+            sync_pending_fees_for_november(db)
         return
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     with connect() as db:
@@ -158,7 +179,12 @@ def initialize():
                 note TEXT DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
         """)
+        sync_pending_fees_for_november(db)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -176,7 +202,7 @@ class Handler(SimpleHTTPRequestHandler):
         return f"{encoded}.{signature}"
 
     def configured_admins(self):
-        admins = [(APP_USERNAME, "Dayane Bettinelli", APP_PASSWORD)]
+        admins = [(APP_USERNAME, APP_ADMIN_NAME, APP_PASSWORD)]
         if SECOND_ADMIN_USERNAME and SECOND_ADMIN_PASSWORD and SECOND_ADMIN_USERNAME != APP_USERNAME:
             admins.append((SECOND_ADMIN_USERNAME, SECOND_ADMIN_NAME, SECOND_ADMIN_PASSWORD))
         return admins
@@ -201,8 +227,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def send_login_page(self, message="", status=200):
         notice = f'<p class="error">{html.escape(message)}</p>' if message else ""
-        body = '''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#12352e"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><title>Entrar · Ateliê Gestão Pilates</title>
-<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(145deg,#f7f8f5,#eaf2ed);font:15px Arial,sans-serif;color:#20302b}.login{width:min(100%,420px);padding:34px;background:#fff;border:1px solid #e7ece8;border-radius:22px;box-shadow:0 22px 70px #18392b18}.brand{display:flex;align-items:center;gap:12px;margin-bottom:30px;color:#12352e}.login-logo{display:block;width:58px;height:58px;object-fit:cover;border-radius:16px;box-shadow:0 3px 10px #12352e20}.brand b{display:block;font:800 23px Arial,sans-serif}.brand small{display:block;margin-top:2px;font-size:9px;letter-spacing:.16em;color:#718078}.kicker{font-size:10px;font-weight:700;letter-spacing:.13em;color:#628173}h1{margin:8px 0;font:800 27px Arial,sans-serif}.hint{margin:0 0 23px;color:#77837d;font-size:13px;line-height:1.5}label{display:block;margin:15px 0 7px;font-size:12px;font-weight:700}input{width:100%;height:46px;padding:0 13px;border:1px solid #dfe7e2;border-radius:10px;background:#fbfcfa;font:inherit;outline:none}input:focus{border-color:#43856d;box-shadow:0 0 0 3px #e7f2ec}button{width:100%;height:47px;margin-top:21px;border:0;border-radius:10px;background:#1d6a55;color:#fff;font-weight:700;font-size:14px}.error{padding:10px 12px;border-radius:9px;background:#fff0ef;color:#a9433d;font-size:12px}@media(max-width:480px){body{padding:16px}.login{padding:26px 22px;border-radius:18px}h1{font-size:24px}}</style></head><body><main class="login"><div class="brand"><img class="login-logo" src="/logo.png" alt="Logo de Pilates"><div><b>ateliê</b><small>GESTÃO PILATES</small></div></div><div class="kicker">SEU ESPAÇO DE TRABALHO</div><h1>Que bom ter você aqui.</h1><p class="hint">Entre com os dados de acesso do seu painel financeiro.</p>__NOTICE__<form method="post" action="/login"><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" required value="__USERNAME__"><label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Entrar no painel</button></form></main><script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script></body></html>'''
+        body = '''<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1d36"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/icon-192.png"><title>Entrar · Studio Pilates</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Manrope:wght@700;800&display=swap" rel="stylesheet">
+<style>*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#0b1d36;background-image:radial-gradient(700px 400px at 85% 0%,#c9a24a40,transparent 60%),radial-gradient(600px 500px at 0% 100%,#0e8a6440,transparent 60%),linear-gradient(160deg,#0b1d36,#081426);font:15px 'Inter',system-ui,Arial,sans-serif;color:#0f1b2d;-webkit-font-smoothing:antialiased}.login{position:relative;width:min(100%,430px);padding:36px;background:#fff;border-radius:20px;box-shadow:0 30px 80px -20px #000a;border-top:5px solid #c9a24a}.brand{display:flex;align-items:center;gap:14px;margin-bottom:26px}.login-logo{display:block;width:54px;height:54px;object-fit:cover;border-radius:14px;box-shadow:0 0 0 2px #c9a24a88,0 6px 16px #0b1d3640}.brand b{display:block;font:800 20px 'Manrope','Inter',Arial,sans-serif;letter-spacing:-.3px}.brand small{display:block;margin-top:3px;font-size:11px;font-weight:600;letter-spacing:.14em;color:#a8822f}.kicker{font-size:11.5px;font-weight:700;letter-spacing:.12em;color:#0e8a64}h1{margin:8px 0;font:800 28px 'Manrope','Inter',Arial,sans-serif;letter-spacing:-.8px}.hint{margin:0 0 20px;color:#5d6a7e;font-size:14.5px;line-height:1.5}label{display:block;margin:16px 0 7px;font-size:13.5px;font-weight:600;color:#2b3a52}input{width:100%;height:50px;padding:0 14px;border:1px solid #e2e7ef;border-radius:12px;background:#f8fafc;font:inherit;font-size:16px;outline:none}input:focus{border-color:#0e8a64;background:#fff;box-shadow:0 0 0 4px #0e8a6424}button{width:100%;height:52px;margin-top:24px;border:0;border-radius:12px;background:#0e8a64;color:#fff;font:inherit;font-weight:700;font-size:16px;cursor:pointer;box-shadow:0 12px 24px -12px #0e8a64cc}button:hover{background:#0a6e50}button:focus-visible{outline:3px solid #0e8a6466;outline-offset:2px}.error{padding:11px 13px;border-radius:10px;background:#fdecea;color:#c2413b;font-size:13.5px}@media(max-width:480px){body{padding:16px}.login{padding:28px 22px;border-radius:18px}h1{font-size:24px}}</style></head><body><main class="login"><div class="brand"><img class="login-logo" src="/logo.png" alt="Logo de Pilates"><div><b>Studio Pilates</b><small>CONTROLE FINANCEIRO</small></div></div><div class="kicker">SEU ESPAÇO DE TRABALHO</div><h1>Que bom ter você aqui.</h1><p class="hint">Entre com os dados de acesso do seu painel financeiro.</p>__NOTICE__<form method="post" action="/login"><label for="username">Usuário</label><input id="username" name="username" autocomplete="username" required value="__USERNAME__"><label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required autofocus><button type="submit">Entrar no painel</button></form></main><script>if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script></body></html>'''
         body = body.replace("__NOTICE__", notice).replace("__USERNAME__", html.escape(APP_USERNAME, quote=True)).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -221,7 +248,7 @@ class Handler(SimpleHTTPRequestHandler):
     def require_auth(self):
         self.current_user = None
         if not APP_PASSWORD:
-            self.current_user = {"username": APP_USERNAME, "name": "Dayane Bettinelli", "role": "admin"}
+            self.current_user = {"username": APP_USERNAME, "name": APP_ADMIN_NAME, "role": "admin"}
             return True
         try:
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
@@ -281,8 +308,18 @@ class Handler(SimpleHTTPRequestHandler):
         if not self.require_auth():
             return
         if not parsed.path.startswith("/api/"):
-            if parsed.path == "/":
-                self.path = "/index.html"
+            if parsed.path in {"/", "/index.html"}:
+                body = (WEB_PATH / "index.html").read_text(encoding="utf-8")
+                body = body.replace('id="monthPicker" type="month" value="2026-10"',
+                                    f'id="monthPicker" type="month" value="{date.today():%Y-%m}"')
+                encoded = body.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(encoded)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(encoded)
+                return
             return super().do_GET()
         if parsed.path == "/api/session":
             return self.send_json(self.current_user or {})
@@ -330,7 +367,7 @@ class Handler(SimpleHTTPRequestHandler):
                     SELECT s.id student_id,s.name,s.phone,p.month AS month_key,
                         COALESCE(p.amount,s.monthly_fee) amount,p.note
                     FROM payments p JOIN students s ON s.id=p.student_id
-                    WHERE s.active=1 AND p.status<>'pago' AND {overdue_clause}
+                    WHERE s.active=1 AND p.status<>'pago' AND p.month>=? AND {overdue_clause}
                     UNION ALL
                     SELECT s.id student_id,s.name,s.phone,? AS month_key,s.monthly_fee amount,'' note
                     FROM students s
@@ -338,7 +375,7 @@ class Handler(SimpleHTTPRequestHandler):
                       AND NOT EXISTS (SELECT 1 FROM payments p2
                           WHERE p2.student_id=s.id AND p2.month=?)
                 ) arrears ORDER BY month_key ASC,LOWER(name)""",
-                    (today, current_month, current_month, today, current_month))]
+                    (ARREARS_START_MONTH, today, current_month, current_month, today, current_month))]
                 self.send_json(rows)
                 return
             if parsed.path == "/api/demands":
@@ -451,9 +488,24 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             if len(parts) == 3 and parts[:2] == ["api", "students"]:
                 student_id = int(parts[2])
+                try:
+                    monthly_fee = optional_amount(data.get("monthly_fee"))
+                    month = valid_month(data["month"]) if data.get("month") else None
+                except (KeyError, TypeError, ValueError):
+                    return self.send_json({"error": "Mensalidade ou competência inválida."}, 400)
                 db.execute("UPDATE students SET name=?,phone=?,monthly_fee=? WHERE id=?",
                     (str(data.get("name", "")).strip(), str(data.get("phone", "")).strip(),
-                     data.get("monthly_fee") or None, student_id))
+                     monthly_fee, student_id))
+                if month:
+                    payment = db.execute("SELECT status FROM payments WHERE student_id=? AND month=?",
+                        (student_id, month)).fetchone()
+                    if payment and payment["status"] != "pago":
+                        db.execute("UPDATE payments SET amount=? WHERE student_id=? AND month=?",
+                            (monthly_fee, student_id, month))
+                    elif not payment:
+                        db.execute("""INSERT INTO payments(student_id,month,amount,status)
+                            VALUES(?,?,?,'pendente') ON CONFLICT(student_id,month) DO NOTHING""",
+                            (student_id, month, monthly_fee))
                 return self.send_json({"ok": True})
         self.send_json({"error": "Rota não encontrada."}, 404)
 
