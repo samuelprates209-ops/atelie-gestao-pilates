@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "vercel_app.py": {
+      "excludeFiles": "{app-source-v2.zip,render.yaml,Atelie_Gestao_Pilates/render.yaml,Atelie_Gestao_Pilates/migrate_sqlite_to_postgres.py}"
+    }
+  }
+}

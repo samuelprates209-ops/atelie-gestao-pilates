@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: atelie-gestao-pilates
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python app.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: APP_USERNAME
+        sync: false
+      - key: APP_PASSWORD
+        sync: false
+      - key: SECOND_ADMIN_USERNAME
+        sync: false
+      - key: SECOND_ADMIN_PASSWORD
+        sync: false
+      - key: SECOND_ADMIN_NAME
+        sync: false
